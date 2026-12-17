@@ -3,7 +3,6 @@ import { getStore } from "@netlify/blobs";
 export default async (req) => {
   const store = getStore("build-logic-state");
 
-  // 1. Requisição POST (vindo do Roblox OU do painel HTML)
   if (req.method === "POST") {
     const textoBruto = await req.text();
     let body = {};
@@ -13,40 +12,55 @@ export default async (req) => {
       body = { raw: textoBruto };
     }
 
-    // Se vier do painel HTML, atualiza o valor para o jogo
+    // Salva a imagem já convertida enviada pelo navegador
     if (body.origem === "web") {
-      const novoComando = String(body.comando ?? "0");
-      await store.set("comandoParaOJogo", novoComando);
-      return Response.json({ sucesso: true, comandoAtual: novoComando });
+      const dadosImagem = String(body.comando ?? "");
+      await store.set("comandoParaOJogo", dadosImagem);
+      await store.set("metaImagem", JSON.stringify({
+        largura: body.largura || 0,
+        altura: body.altura || 0,
+        modo: body.modo || "base64"
+      }));
+      return Response.json({ sucesso: true });
     }
 
-    // Veio do HTTP Transmitter do Build Logic
+    // Caso o próprio Build Logic mande um POST
     await store.set("ultimoDadoDoJogo", JSON.stringify(body));
-    const comandoAtual = (await store.get("comandoParaOJogo")) || "0";
-
-    // Devolve JSON válido para o jogo
-    return Response.json({
-      status: "ok",
-      value: comandoAtual
-    });
+    const comandoAtual = (await store.get("comandoParaOJogo")) || "";
+    return Response.json({ status: "ok", value: comandoAtual });
   }
 
-  // 2. Requisição GET (Roblox lendo valor ou HTML buscando status)
   if (req.method === "GET") {
     const url = new URL(req.url);
-    const comandoAtual = (await store.get("comandoParaOJogo")) || "0";
+    const comandoAtual = (await store.get("comandoParaOJogo")) || "";
+    const metaRaw = await store.get("metaImagem");
+    const meta = metaRaw ? JSON.parse(metaRaw) : { largura: 0, altura: 0, modo: "base64" };
 
-    // Se o HTML pedir o painel completo (?painel=1)
+    // Status para o painel HTML
     if (url.searchParams.get("painel") === "1") {
-      const ultimoDadoDoJogo = (await store.get("ultimoDadoDoJogo")) || "Nenhum dado recebido ainda";
       return Response.json({
-        recebidoDoJogo: ultimoDadoDoJogo,
-        enviandoParaJogo: comandoAtual
+        enviandoParaJogo: comandoAtual,
+        largura: meta.largura,
+        altura: meta.altura
       });
     }
 
-    // Devolve JSON válido para o GET do HTTP Transmitter no Roblox
+    // Se o jogo pedir uma linha específica: /api/dados?linha=0
+    const linhaParam = url.searchParams.get("linha");
+    if (linhaParam !== null) {
+      const linhas = comandoAtual.split("\n");
+      const idx = parseInt(linhaParam, 10) || 0;
+      return Response.json({
+        linha: idx,
+        totalLinhas: linhas.length,
+        value: linhas[idx] ?? ""
+      });
+    }
+
+    // Retorna a imagem inteira convertida em JSON válido para o Build Logic
     return Response.json({
+      w: meta.largura,
+      h: meta.altura,
       value: comandoAtual
     });
   }
