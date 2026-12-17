@@ -3,52 +3,178 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Build Logic + Netlify</title>
+  <title>Build Logic - Imagem RGB 2-bit</title>
   <style>
-    body { font-family: sans-serif; max-width: 500px; margin: 40px auto; padding: 0 16px; }
+    body { font-family: sans-serif; max-width: 780px; margin: 24px auto; padding: 0 16px; }
     .card { border: 1px solid #ccc; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
-    input, button { padding: 8px; font-size: 16px; }
-    button { cursor: pointer; }
-    pre { background: #f4f4f4; padding: 10px; border-radius: 4px; overflow-x: auto; }
+    .controls { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
+    input, select, button { padding: 8px; font-size: 14px; }
+    button { cursor: pointer; font-weight: bold; }
+    .btn-send { background: #1a73e8; color: #fff; border: none; border-radius: 4px; padding: 10px 16px; }
+    canvas { border: 1px solid #333; image-rendering: pixelated; width: 248px; height: auto; margin-top: 8px; }
+    textarea { width: 100%; height: 110px; font-family: monospace; margin-top: 8px; }
+    .status { font-size: 14px; color: #222; margin-top: 8px; }
   </style>
 </head>
 <body>
 
-  <h2>Controle HTTP Transmitter (Netlify)</h2>
+  <h2>Conversor de Imagem (Máx. 124x175) → HTTP Transmitter</h2>
 
   <div class="card">
-    <h3>Enviar valor para o Roblox (GET)</h3>
-    <input type="text" id="inputComando" placeholder="Ex: 1, 255 ou Olá">
-    <button onclick="enviarComando()">Atualizar</button>
-    <p>Valor atual disponível para o jogo: <strong id="valorAtual">0</strong></p>
+    <h3>1. Escolher e Converter Imagem (RGB 2-bit)</h3>
+    <input type="file" id="upload" accept="image/*">
+
+    <div class="controls">
+      <label>Largura (máx 124): <input type="number" id="largura" value="64" min="1" max="124" style="width:65px"></label>
+      <label>Altura (máx 175): <input type="number" id="altura" value="64" min="1" max="175" style="width:65px"></label>
+      <label>Saída:
+        <select id="formato">
+          <option value="base64">Compacto (1 caractere por pixel - 6 bits)</option>
+          <option value="bin6">Binário contínuo (RRGGBB)</option>
+          <option value="linhas">Binário por linha (1 linha por GET)</option>
+        </select>
+      </label>
+      <button onclick="converterImagem()">Converter</button>
+    </div>
+
+    <div class="status" id="infoConversao">Selecione uma imagem de alta qualidade acima.</div>
+    <canvas id="canvas"></canvas>
+
+    <textarea id="previewDados" readonly placeholder="Os dados convertidos aparecerão aqui antes do envio..."></textarea>
+
+    <div style="margin-top: 12px;">
+      <button class="btn-send" onclick="enviarParaServidor()">2. Enviar Imagem Convertida para o HTTP</button>
+      <span id="statusEnvio" style="margin-left: 10px; font-weight: bold;"></span>
+    </div>
   </div>
 
   <div class="card">
-    <h3>Último sinal recebido do Roblox (POST)</h3>
-    <pre id="logJogo">Aguardando...</pre>
+    <h3>Status no Servidor (O que o Build Logic vai ler)</h3>
+    <p id="statusServidor">Carregando...</p>
   </div>
 
   <script>
-    async function enviarComando() {
-      const valor = document.getElementById('inputComando').value;
-      const resposta = await fetch('/api/dados', {
+    const CHARS_6BIT = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_";
+    let imagemOriginal = null;
+    let payloadConvertido = "";
+    let larguraFinal = 0;
+    let alturaFinal = 0;
+
+    // Carrega imagem de alta qualidade e ajusta proporção automática dentro de 124x175
+    document.getElementById('upload').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const img = new Image();
+      img.onload = () => {
+        imagemOriginal = img;
+        const escala = Math.min(124 / img.width, 175 / img.height, 1);
+        document.getElementById('largura').value = Math.max(1, Math.round(img.width * escala));
+        document.getElementById('altura').value = Math.max(1, Math.round(img.height * escala));
+        converterImagem();
+      };
+      img.src = URL.createObjectURL(file);
+    });
+
+    function converterImagem() {
+      if (!imagemOriginal) return;
+
+      const w = Math.min(124, Math.max(1, parseInt(document.getElementById('largura').value, 10) || 1));
+      const h = Math.min(175, Math.max(1, parseInt(document.getElementById('altura').value, 10) || 1));
+      document.getElementById('largura').value = w;
+      document.getElementById('altura').value = h;
+      larguraFinal = w;
+      alturaFinal = h;
+
+      const formato = document.getElementById('formato').value;
+      const canvas = document.getElementById('canvas');
+      canvas.width = w;
+      canvas.height = h;
+
+      // Redimensionamento em passos para manter nitidez ao reduzir imagem grande
+      const ctx = canvas.getContext('2d');
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+      ctx.drawImage(imagemOriginal, 0, 0, w, h);
+
+      const imgData = ctx.getImageData(0, 0, w, h);
+      const data = imgData.data;
+
+      let linhas = [];
+
+      for (let y = 0; y < h; y++) {
+        let linhaAtual = "";
+        for (let x = 0; x < w; x++) {
+          const i = (y * w + x) * 4;
+
+          // Quantiza cada canal (0..255) para 2 bits (0..3)
+          const r2 = data[i] >> 6;
+          const g2 = data[i + 1] >> 6;
+          const b2 = data[i + 2] >> 6;
+
+          // Atualiza prévia na tela
+          data[i] = r2 * 85;
+          data[i + 1] = g2 * 85;
+          data[i + 2] = b2 * 85;
+          data[i + 3] = 255;
+
+          if (formato === 'base64') {
+            const val6 = (r2 << 4) | (g2 << 2) | b2;
+            linhaAtual += CHARS_6BIT[val6];
+          } else {
+            linhaAtual += r2.toString(2).padStart(2, '0') +
+                          g2.toString(2).padStart(2, '0') +
+                          b2.toString(2).padStart(2, '0');
+          }
+        }
+        linhas.push(linhaAtual);
+      }
+
+      ctx.putImageData(imgData, 0, 0);
+
+      payloadConvertido = (formato === 'linhas') ? linhas.join('\n') : linhas.join('');
+      document.getElementById('previewDados').value = payloadConvertido.slice(0, 3000) +
+        (payloadConvertido.length > 3000 ? '\n... (truncado na prévia)' : '');
+
+      document.getElementById('infoConversao').textContent =
+        `Original: ${imagemOriginal.width}x${imagemOriginal.height} → Convertido: ${w}x${h} (${w * h} pixels | ${payloadConvertido.length} caracteres)`;
+      document.getElementById('statusEnvio').textContent = "";
+    }
+
+    async function enviarParaServidor() {
+      if (!payloadConvertido) {
+        alert("Selecione e converta uma imagem primeiro!");
+        return;
+      }
+
+      const statusEl = document.getElementById('statusEnvio');
+      statusEl.textContent = "Enviando...";
+
+      const formato = document.getElementById('formato').value;
+      const resp = await fetch('/api/dados', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ origem: 'web', comando: valor })
+        body: JSON.stringify({
+          origem: 'web',
+          largura: larguraFinal,
+          altura: alturaFinal,
+          modo: formato,
+          comando: payloadConvertido
+        })
       });
-      const dados = await resposta.json();
-      document.getElementById('valorAtual').textContent = dados.comandoAtual;
+
+      const json = await resp.json();
+      statusEl.textContent = json.sucesso ? "Enviado com sucesso para o HTTP!" : "Erro ao enviar.";
+      atualizarStatus();
     }
 
-    async function atualizarPainel() {
-      const resposta = await fetch('/api/dados?painel=1');
-      const dados = await resposta.json();
-      document.getElementById('valorAtual').textContent = dados.enviandoParaJogo;
-      document.getElementById('logJogo').textContent = dados.recebidoDoJogo;
+    async function atualizarStatus() {
+      const resp = await fetch('/api/dados?painel=1');
+      const dados = await resp.json();
+      document.getElementById('statusServidor').textContent =
+        `Resolução ativa: ${dados.largura || 0}x${dados.altura || 0} | Tamanho pronto para GET: ${(dados.enviandoParaJogo || '').length} caracteres`;
     }
 
-    setInterval(atualizarPainel, 2000);
-    atualizarPainel();
+    atualizarStatus();
   </script>
 
 </body>
