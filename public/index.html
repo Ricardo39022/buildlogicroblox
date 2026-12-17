@@ -1,0 +1,55 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Build Logic + Netlify</title>
+  <style>
+    body { font-family: sans-serif; max-width: 500px; margin: 40px auto; padding: 0 16px; }
+    .card { border: 1px solid #ccc; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
+    input, button { padding: 8px; font-size: 16px; }
+    button { cursor: pointer; }
+    pre { background: #f4f4f4; padding: 10px; border-radius: 4px; overflow-x: auto; }
+  </style>
+</head>
+<body>
+
+  <h2>Controle HTTP Transmitter (Netlify)</h2>
+
+  <div class="card">
+    <h3>Enviar valor para o Roblox (GET)</h3>
+    <input type="text" id="inputComando" placeholder="Ex: 1, 255 ou Olá">
+    <button onclick="enviarComando()">Atualizar</button>
+    <p>Valor atual disponível para o jogo: <strong id="valorAtual">0</strong></p>
+  </div>
+
+  <div class="card">
+    <h3>Último sinal recebido do Roblox (POST)</h3>
+    <pre id="logJogo">Aguardando...</pre>
+  </div>
+
+  <script>
+    async function enviarComando() {
+      const valor = document.getElementById('inputComando').value;
+      const resposta = await fetch('/api/dados', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ origem: 'web', comando: valor })
+      });
+      const dados = await resposta.json();
+      document.getElementById('valorAtual').textContent = dados.comandoAtual;
+    }
+
+    async function atualizarPainel() {
+      const resposta = await fetch('/api/dados?painel=1');
+      const dados = await resposta.json();
+      document.getElementById('valorAtual').textContent = dados.enviandoParaJogo;
+      document.getElementById('logJogo').textContent = dados.recebidoDoJogo;
+    }
+
+    setInterval(atualizarPainel, 2000);
+    atualizarPainel();
+  </script>
+
+</body>
+</html>
