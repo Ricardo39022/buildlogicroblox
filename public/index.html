@@ -1,197 +1,101 @@
-<!DOCTYPE html>
-<html lang="pt-BR">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Build Logic - Imagem RGB 2-bit + EOL (7 bits)</title>
-  <style>
-    body { font-family: sans-serif; max-width: 780px; margin: 24px auto; padding: 0 16px; }
-    .card { border: 1px solid #ccc; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
-    .controls { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; margin: 12px 0; }
-    input, select, button { padding: 8px; font-size: 14px; }
-    button { cursor: pointer; font-weight: bold; }
-    .btn-send { background: #1a73e8; color: #fff; border: none; border-radius: 4px; padding: 10px 16px; }
-    canvas { border: 1px solid #333; image-rendering: pixelated; width: 248px; height: auto; margin-top: 8px; }
-    textarea { width: 100%; height: 110px; font-family: monospace; margin-top: 8px; }
-    .status { font-size: 14px; color: #222; margin-top: 8px; }
-  </style>
-</head>
-<body>
+import { getStore } from "@netlify/blobs";
 
-  <h2>Conversor RGB 2-bit + 7º Bit de Fim de Linha (Máx. 124x175)</h2>
+export default async (req) => {
+  const store = getStore("build-logic-state");
 
-  <div class="card">
-    <h3>1. Escolher e Converter Imagem (7 bits/pixel: RRGGBB + EOL)</h3>
-    <input type="file" id="upload" accept="image/*">
-
-    <div class="controls">
-      <label>Largura (máx 124): <input type="number" id="largura" value="64" min="1" max="124" style="width:65px"></label>
-      <label>Altura (máx 175): <input type="number" id="altura" value="64" min="1" max="175" style="width:65px"></label>
-      <label>Saída:
-        <select id="formato">
-          <option value="bin7">Binário contínuo 7 bits (RRGGBBL)</option>
-          <option value="bin7_espaco">Binário 7 bits separado por espaço</option>
-          <option value="linhas">Binário 7 bits quebrado por linha</option>
-          <option value="ascii7">Compacto ASCII 7 bits (1 caractere por pixel)</option>
-        </select>
-      </label>
-      <button onclick="converterImagem()">Converter</button>
-    </div>
-
-    <div class="status" id="infoConversao">Selecione uma imagem de alta qualidade acima.</div>
-    <canvas id="canvas"></canvas>
-
-    <textarea id="previewDados" readonly placeholder="Os dados convertidos aparecerão aqui antes do envio..."></textarea>
-
-    <div style="margin-top: 12px;">
-      <button class="btn-send" onclick="enviarParaServidor()">2. Enviar Imagem Convertida para o HTTP</button>
-      <span id="statusEnvio" style="margin-left: 10px; font-weight: bold;"></span>
-    </div>
-  </div>
-
-  <div class="card">
-    <h3>Status no Servidor (O que o Build Logic vai ler)</h3>
-    <p id="statusServidor">Carregando...</p>
-  </div>
-
-  <script>
-    let imagemOriginal = null;
-    let payloadConvertido = "";
-    let larguraFinal = 0;
-    let alturaFinal = 0;
-
-    document.getElementById('upload').addEventListener('change', (e) => {
-      const file = e.target.files[0];
-      if (!file) return;
-      const img = new Image();
-      img.onload = () => {
-        imagemOriginal = img;
-        const escala = Math.min(124 / img.width, 175 / img.height, 1);
-        document.getElementById('largura').value = Math.max(1, Math.round(img.width * escala));
-        document.getElementById('altura').value = Math.max(1, Math.round(img.height * escala));
-        converterImagem();
-      };
-      img.src = URL.createObjectURL(file);
-    });
-
-    function converterImagem() {
-      if (!imagemOriginal) return;
-
-      const w = Math.min(124, Math.max(1, parseInt(document.getElementById('largura').value, 10) || 1));
-      const h = Math.min(175, Math.max(1, parseInt(document.getElementById('altura').value, 10) || 1));
-      document.getElementById('largura').value = w;
-      document.getElementById('altura').value = h;
-      larguraFinal = w;
-      alturaFinal = h;
-
-      const formato = document.getElementById('formato').value;
-      const canvas = document.getElementById('canvas');
-      canvas.width = w;
-      canvas.height = h;
-
-      const ctx = canvas.getContext('2d');
-      ctx.imageSmoothingEnabled = true;
-      ctx.imageSmoothingQuality = 'high';
-      ctx.drawImage(imagemOriginal, 0, 0, w, h);
-
-      const imgData = ctx.getImageData(0, 0, w, h);
-      const data = imgData.data;
-
-      let linhas = [];
-
-      for (let y = 0; y < h; y++) {
-        let tokensLinha = [];
-        for (let x = 0; x < w; x++) {
-          const i = (y * w + x) * 4;
-
-          // 2 bits por canal (0..3)
-          const r2 = data[i] >> 6;
-          const g2 = data[i + 1] >> 6;
-          const b2 = data[i + 2] >> 6;
-
-          // 7º bit: 1 no último pixel da linha, 0 nos demais
-          const fimDeLinha = (x === w - 1) ? 1 : 0;
-
-          // Atualiza prévia visual
-          data[i] = r2 * 85;
-          data[i + 1] = g2 * 85;
-          data[i + 2] = b2 * 85;
-          data[i + 3] = 255;
-
-          if (formato === 'ascii7') {
-            // Valor de 7 bits (0..127) deslocado +32 para evitar caracteres de controle ASCII (0..31)
-            const val7 = (r2 << 5) | (g2 << 3) | (b2 << 1) | fimDeLinha;
-            tokensLinha.push(String.fromCharCode(val7 + 32));
-          } else {
-            const bin7 = r2.toString(2).padStart(2, '0') +
-                         g2.toString(2).padStart(2, '0') +
-                         b2.toString(2).padStart(2, '0') +
-                         fimDeLinha.toString();
-            tokensLinha.push(bin7);
-          }
-        }
-
-        if (formato === 'bin7_espaco') {
-          linhas.push(tokensLinha.join(' '));
-        } else {
-          linhas.push(tokensLinha.join(''));
-        }
-      }
-
-      ctx.putImageData(imgData, 0, 0);
-
-      if (formato === 'linhas') {
-        payloadConvertido = linhas.join('\n');
-      } else if (formato === 'bin7_espaco') {
-        payloadConvertido = linhas.join(' ');
-      } else {
-        payloadConvertido = linhas.join('');
-      }
-
-      document.getElementById('previewDados').value = payloadConvertido.slice(0, 3000) +
-        (payloadConvertido.length > 3000 ? '\n... (truncado na prévia)' : '');
-
-      document.getElementById('infoConversao').textContent =
-        `Original: ${imagemOriginal.width}x${imagemOriginal.height} → Convertido: ${w}x${h} (${w * h} pixels | 7 bits/px | ${payloadConvertido.length} chars)`;
-      document.getElementById('statusEnvio').textContent = "";
+  // 1. Requisição POST
+  if (req.method === "POST") {
+    const textoBruto = await req.text();
+    let body = {};
+    try {
+      body = textoBruto ? JSON.parse(textoBruto) : {};
+    } catch {
+      body = { raw: textoBruto };
     }
 
-    async function enviarParaServidor() {
-      if (!payloadConvertido) {
-        alert("Selecione e converta uma imagem primeiro!");
-        return;
+    // A) Se vier do painel web (salvando nova imagem ou resetando)
+    if (body.origem === "web") {
+      if (body.acao === "reset") {
+        await store.set("indicePixel", "0");
+        return Response.json({ sucesso: true, indice: 0 });
       }
 
-      const statusEl = document.getElementById('statusEnvio');
-      statusEl.textContent = "Enviando...";
+      const listaPixels = Array.isArray(body.pixels) ? body.pixels : [];
+      await store.set("pixelsImagem", JSON.stringify(listaPixels));
+      await store.set("indicePixel", "0");
+      await store.set("metaImagem", JSON.stringify({
+        largura: body.largura || 0,
+        altura: body.altura || 0,
+        total: listaPixels.length
+      }));
+      return Response.json({ sucesso: true, total: listaPixels.length });
+    }
 
-      const formato = document.getElementById('formato').value;
-      const resp = await fetch('/api/dados', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          origem: 'web',
-          largura: larguraFinal,
-          altura: alturaFinal,
-          modo: formato,
-          comando: payloadConvertido
-        })
+    // B) Se vier do HTTP Transmitter no Build Logic:
+    // Lê o pixel atual, devolve para o jogo e avança para o próximo pixel
+    const pixelsRaw = await store.get("pixelsImagem");
+    const pixels = pixelsRaw ? JSON.parse(pixelsRaw) : [];
+    const indiceAtual = parseInt((await store.get("indicePixel")) || "0", 10);
+
+    if (pixels.length === 0) {
+      return Response.json({ value: "0000000", fim: true });
+    }
+
+    // Se já acabou a imagem, devolve 0000000 com flag fim: true
+    if (indiceAtual >= pixels.length) {
+      return Response.json({
+        value: "0000000",
+        indice: indiceAtual,
+        total: pixels.length,
+        fim: true
       });
-
-      const json = await resp.json();
-      statusEl.textContent = json.sucesso ? "Enviado com sucesso para o HTTP!" : "Erro ao enviar.";
-      atualizarStatus();
     }
 
-    async function atualizarStatus() {
-      const resp = await fetch('/api/dados?painel=1');
-      const dados = await resp.json();
-      document.getElementById('statusServidor').textContent =
-        `Resolução ativa: ${dados.largura || 0}x${dados.altura || 0} | Tamanho pronto para GET: ${(dados.enviandoParaJogo || '').length} caracteres`;
+    const pixelAtual = pixels[indiceAtual];
+    const proximoIndice = indiceAtual + 1;
+    await store.set("indicePixel", String(proximoIndice));
+
+    return Response.json({
+      value: pixelAtual,
+      indice: indiceAtual,
+      total: pixels.length,
+      fim: proximoIndice >= pixels.length
+    });
+  }
+
+  // 2. Requisição GET (Status para o painel HTML ou consulta sem avançar pixel)
+  if (req.method === "GET") {
+    const url = new URL(req.url);
+    const pixelsRaw = await store.get("pixelsImagem");
+    const pixels = pixelsRaw ? JSON.parse(pixelsRaw) : [];
+    const indiceAtual = parseInt((await store.get("indicePixel")) || "0", 10);
+    const metaRaw = await store.get("metaImagem");
+    const meta = metaRaw ? JSON.parse(metaRaw) : { largura: 0, altura: 0 };
+
+    if (url.searchParams.get("painel") === "1") {
+      return Response.json({
+        largura: meta.largura,
+        altura: meta.altura,
+        indice: indiceAtual,
+        total: pixels.length
+      });
     }
 
-    atualizarStatus();
-  </script>
+    // Se usar GET no jogo em vez de POST, também entrega o pixel atual e avança
+    if (pixels.length === 0 || indiceAtual >= pixels.length) {
+      return Response.json({ value: "0000000", fim: true });
+    }
 
-</body>
-</html>
+    const pixelAtual = pixels[indiceAtual];
+    await store.set("indicePixel", String(indiceAtual + 1));
+
+    return Response.json({
+      value: pixelAtual,
+      indice: indiceAtual,
+      total: pixels.length,
+      fim: (indiceAtual + 1) >= pixels.length
+    });
+  }
+
+  return Response.json({ error: "Método não permitido" }, { status: 405 });
+};
