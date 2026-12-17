@@ -1,52 +1,55 @@
-const express = require('express');
-const path = require('path');
-const app = express();
+import { getStore } from "@netlify/blobs";
 
-// Permite ler JSON enviado pelo HTTP Transmitter do Build Logic
-app.use(express.json());
-app.use(express.static('public'));
+export default async (req) => {
+  const store = getStore("build-logic-state");
 
-// Armazena o último valor recebido do jogo e o valor que o jogo vai ler
-let ultimoDadoDoJogo = "Nenhum dado recebido ainda";
-let comandoParaOJogo = "0";
+  // 1. Requisição POST (pode vir do Roblox OU do seu painel HTML)
+  if (req.method === "POST") {
+    const textoBruto = await req.text();
+    let body = {};
+    try {
+      body = JSON.parse(textoBruto);
+    } catch {
+      body = { raw: textoBruto };
+    }
 
-// 1. Rota para o HTTP Transmitter ENVIAR dados (POST)
-// No Build Logic, configure a URL como: https://onrender.com
-app.post('/api/dados', (req, res) => {
-  console.log('Recebido do Roblox:', req.body);
+    // Se vier do painel HTML (campo "origem": "web"), atualiza o comando para o jogo
+    if (body.origem === "web") {
+      const novoComando = String(body.comando ?? "0");
+      await store.set("comandoParaOJogo", novoComando);
+      return Response.json({ sucesso: true, comandoAtual: novoComando });
+    }
 
-  // O Build Logic costuma enviar algo como { "value": "texto" } ou parâmetros configurados
-  ultimoDadoDoJogo = JSON.stringify(req.body);
+    // Caso contrário, veio do HTTP Transmitter do Build Logic
+    await store.set("ultimoDadoDoJogo", JSON.stringify(body));
+    const comandoAtual = (await store.get("comandoParaOJogo")) || "0";
 
-  // Responde de volta para a saída "Received Post" do HTTP Transmitter
-  res.json({
-    status: "ok",
-    value: comandoParaOJogo
-  });
-});
-
-// 2. Rota para o HTTP Transmitter LER dados (GET)
-// O jogo consulta essa rota periodicamente se o GET estiver ativado
-app.get('/api/dados', (req, res) => {
-  res.send(comandoParaOJogo);
-});
-
-// 3. Rota interna para o seu HTML atualizar o comando ou ler o status
-app.get('/status-web', (req, res) => {
-  res.json({
-    recebidoDoJogo: ultimoDadoDoJogo,
-    enviandoParaJogo: comandoParaOJogo
-  });
-});
-
-app.post('/comando-web', (req, res) => {
-  if (req.body.comando !== undefined) {
-    comandoParaOJogo = String(req.body.comando);
+    // Retorna resposta para a saída "Received Post" do HTTP Transmitter
+    return Response.json({
+      status: "ok",
+      value: comandoAtual
+    });
   }
-  res.json({ sucesso: true, comandoAtual: comandoParaOJogo });
-});
 
-const PORT = process.env.PORT || 3000;
-app.listen(PORT, () => {
-  console.log(`Servidor rodando na porta ${PORT}`);
-});
+  // 2. Requisição GET (Roblox lendo valor ou HTML buscando status)
+  if (req.method === "GET") {
+    const url = new URL(req.url);
+    const comandoAtual = (await store.get("comandoParaOJogo")) || "0";
+
+    // Se o HTML pedir o painel completo (?painel=1)
+    if (url.searchParams.get("painel") === "1") {
+      const ultimoDadoDoJogo = (await store.get("ultimoDadoDoJogo")) || "Nenhum dado recebido ainda";
+      return Response.json({
+        recebidoDoJogo: ultimoDadoDoJogo,
+        enviandoParaJogo: comandoAtual
+      });
+    }
+
+    // Resposta limpa em texto para o GET do HTTP Transmitter no Roblox
+    return new Response(comandoAtual, {
+      headers: { "Content-Type": "text/plain" }
+    });
+  }
+
+  return new Response("Método não permitido", { status: 405 });
+};
