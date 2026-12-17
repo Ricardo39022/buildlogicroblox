@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Build Logic - Imagem RGB 2-bit</title>
+  <title>Build Logic - Imagem RGB 2-bit + EOL (7 bits)</title>
   <style>
     body { font-family: sans-serif; max-width: 780px; margin: 24px auto; padding: 0 16px; }
     .card { border: 1px solid #ccc; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
@@ -18,10 +18,10 @@
 </head>
 <body>
 
-  <h2>Conversor de Imagem (Máx. 124x175) → HTTP Transmitter</h2>
+  <h2>Conversor RGB 2-bit + 7º Bit de Fim de Linha (Máx. 124x175)</h2>
 
   <div class="card">
-    <h3>1. Escolher e Converter Imagem (RGB 2-bit)</h3>
+    <h3>1. Escolher e Converter Imagem (7 bits/pixel: RRGGBB + EOL)</h3>
     <input type="file" id="upload" accept="image/*">
 
     <div class="controls">
@@ -29,9 +29,10 @@
       <label>Altura (máx 175): <input type="number" id="altura" value="64" min="1" max="175" style="width:65px"></label>
       <label>Saída:
         <select id="formato">
-          <option value="base64">Compacto (1 caractere por pixel - 6 bits)</option>
-          <option value="bin6">Binário contínuo (RRGGBB)</option>
-          <option value="linhas">Binário por linha (1 linha por GET)</option>
+          <option value="bin7">Binário contínuo 7 bits (RRGGBBL)</option>
+          <option value="bin7_espaco">Binário 7 bits separado por espaço</option>
+          <option value="linhas">Binário 7 bits quebrado por linha</option>
+          <option value="ascii7">Compacto ASCII 7 bits (1 caractere por pixel)</option>
         </select>
       </label>
       <button onclick="converterImagem()">Converter</button>
@@ -54,13 +55,11 @@
   </div>
 
   <script>
-    const CHARS_6BIT = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz-_";
     let imagemOriginal = null;
     let payloadConvertido = "";
     let larguraFinal = 0;
     let alturaFinal = 0;
 
-    // Carrega imagem de alta qualidade e ajusta proporção automática dentro de 124x175
     document.getElementById('upload').addEventListener('change', (e) => {
       const file = e.target.files[0];
       if (!file) return;
@@ -90,7 +89,6 @@
       canvas.width = w;
       canvas.height = h;
 
-      // Redimensionamento em passos para manter nitidez ao reduzir imagem grande
       const ctx = canvas.getContext('2d');
       ctx.imageSmoothingEnabled = true;
       ctx.imageSmoothingQuality = 'high';
@@ -102,41 +100,59 @@
       let linhas = [];
 
       for (let y = 0; y < h; y++) {
-        let linhaAtual = "";
+        let tokensLinha = [];
         for (let x = 0; x < w; x++) {
           const i = (y * w + x) * 4;
 
-          // Quantiza cada canal (0..255) para 2 bits (0..3)
+          // 2 bits por canal (0..3)
           const r2 = data[i] >> 6;
           const g2 = data[i + 1] >> 6;
           const b2 = data[i + 2] >> 6;
 
-          // Atualiza prévia na tela
+          // 7º bit: 1 no último pixel da linha, 0 nos demais
+          const fimDeLinha = (x === w - 1) ? 1 : 0;
+
+          // Atualiza prévia visual
           data[i] = r2 * 85;
           data[i + 1] = g2 * 85;
           data[i + 2] = b2 * 85;
           data[i + 3] = 255;
 
-          if (formato === 'base64') {
-            const val6 = (r2 << 4) | (g2 << 2) | b2;
-            linhaAtual += CHARS_6BIT[val6];
+          if (formato === 'ascii7') {
+            // Valor de 7 bits (0..127) deslocado +32 para evitar caracteres de controle ASCII (0..31)
+            const val7 = (r2 << 5) | (g2 << 3) | (b2 << 1) | fimDeLinha;
+            tokensLinha.push(String.fromCharCode(val7 + 32));
           } else {
-            linhaAtual += r2.toString(2).padStart(2, '0') +
-                          g2.toString(2).padStart(2, '0') +
-                          b2.toString(2).padStart(2, '0');
+            const bin7 = r2.toString(2).padStart(2, '0') +
+                         g2.toString(2).padStart(2, '0') +
+                         b2.toString(2).padStart(2, '0') +
+                         fimDeLinha.toString();
+            tokensLinha.push(bin7);
           }
         }
-        linhas.push(linhaAtual);
+
+        if (formato === 'bin7_espaco') {
+          linhas.push(tokensLinha.join(' '));
+        } else {
+          linhas.push(tokensLinha.join(''));
+        }
       }
 
       ctx.putImageData(imgData, 0, 0);
 
-      payloadConvertido = (formato === 'linhas') ? linhas.join('\n') : linhas.join('');
+      if (formato === 'linhas') {
+        payloadConvertido = linhas.join('\n');
+      } else if (formato === 'bin7_espaco') {
+        payloadConvertido = linhas.join(' ');
+      } else {
+        payloadConvertido = linhas.join('');
+      }
+
       document.getElementById('previewDados').value = payloadConvertido.slice(0, 3000) +
         (payloadConvertido.length > 3000 ? '\n... (truncado na prévia)' : '');
 
       document.getElementById('infoConversao').textContent =
-        `Original: ${imagemOriginal.width}x${imagemOriginal.height} → Convertido: ${w}x${h} (${w * h} pixels | ${payloadConvertido.length} caracteres)`;
+        `Original: ${imagemOriginal.width}x${imagemOriginal.height} → Convertido: ${w}x${h} (${w * h} pixels | 7 bits/px | ${payloadConvertido.length} chars)`;
       document.getElementById('statusEnvio').textContent = "";
     }
 
