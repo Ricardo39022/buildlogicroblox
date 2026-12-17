@@ -3,6 +3,7 @@ import { getStore } from "@netlify/blobs";
 export default async (req) => {
   const store = getStore("build-logic-state");
 
+  // 1. Requisição POST
   if (req.method === "POST") {
     const textoBruto = await req.text();
     let body = {};
@@ -12,56 +13,87 @@ export default async (req) => {
       body = { raw: textoBruto };
     }
 
-    // Salva a imagem já convertida enviada pelo navegador
+    // A) Se vier do painel web (salvando nova imagem ou resetando)
     if (body.origem === "web") {
-      const dadosImagem = String(body.comando ?? "");
-      await store.set("comandoParaOJogo", dadosImagem);
+      if (body.acao === "reset") {
+        await store.set("indicePixel", "0");
+        return Response.json({ sucesso: true, indice: 0 });
+      }
+
+      const listaPixels = Array.isArray(body.pixels) ? body.pixels : [];
+      await store.set("pixelsImagem", JSON.stringify(listaPixels));
+      await store.set("indicePixel", "0");
       await store.set("metaImagem", JSON.stringify({
         largura: body.largura || 0,
         altura: body.altura || 0,
-        modo: body.modo || "base64"
+        total: listaPixels.length
       }));
-      return Response.json({ sucesso: true });
+      return Response.json({ sucesso: true, total: listaPixels.length });
     }
 
-    // Caso o próprio Build Logic mande um POST
-    await store.set("ultimoDadoDoJogo", JSON.stringify(body));
-    const comandoAtual = (await store.get("comandoParaOJogo")) || "";
-    return Response.json({ status: "ok", value: comandoAtual });
+    // B) Se vier do HTTP Transmitter no Build Logic:
+    // Lê o pixel atual, devolve para o jogo e avança para o próximo pixel
+    const pixelsRaw = await store.get("pixelsImagem");
+    const pixels = pixelsRaw ? JSON.parse(pixelsRaw) : [];
+    const indiceAtual = parseInt((await store.get("indicePixel")) || "0", 10);
+
+    if (pixels.length === 0) {
+      return Response.json({ value: "0000000", fim: true });
+    }
+
+    // Se já acabou a imagem, devolve 0000000 com flag fim: true
+    if (indiceAtual >= pixels.length) {
+      return Response.json({
+        value: "0000000",
+        indice: indiceAtual,
+        total: pixels.length,
+        fim: true
+      });
+    }
+
+    const pixelAtual = pixels[indiceAtual];
+    const proximoIndice = indiceAtual + 1;
+    await store.set("indicePixel", String(proximoIndice));
+
+    return Response.json({
+      value: pixelAtual,
+      indice: indiceAtual,
+      total: pixels.length,
+      fim: proximoIndice >= pixels.length
+    });
   }
 
+  // 2. Requisição GET (Status para o painel HTML ou consulta sem avançar pixel)
   if (req.method === "GET") {
     const url = new URL(req.url);
-    const comandoAtual = (await store.get("comandoParaOJogo")) || "";
+    const pixelsRaw = await store.get("pixelsImagem");
+    const pixels = pixelsRaw ? JSON.parse(pixelsRaw) : [];
+    const indiceAtual = parseInt((await store.get("indicePixel")) || "0", 10);
     const metaRaw = await store.get("metaImagem");
-    const meta = metaRaw ? JSON.parse(metaRaw) : { largura: 0, altura: 0, modo: "base64" };
+    const meta = metaRaw ? JSON.parse(metaRaw) : { largura: 0, altura: 0 };
 
-    // Status para o painel HTML
     if (url.searchParams.get("painel") === "1") {
       return Response.json({
-        enviandoParaJogo: comandoAtual,
         largura: meta.largura,
-        altura: meta.altura
+        altura: meta.altura,
+        indice: indiceAtual,
+        total: pixels.length
       });
     }
 
-    // Se o jogo pedir uma linha específica: /api/dados?linha=0
-    const linhaParam = url.searchParams.get("linha");
-    if (linhaParam !== null) {
-      const linhas = comandoAtual.split("\n");
-      const idx = parseInt(linhaParam, 10) || 0;
-      return Response.json({
-        linha: idx,
-        totalLinhas: linhas.length,
-        value: linhas[idx] ?? ""
-      });
+    // Se usar GET no jogo em vez de POST, também entrega o pixel atual e avança
+    if (pixels.length === 0 || indiceAtual >= pixels.length) {
+      return Response.json({ value: "0000000", fim: true });
     }
 
-    // Retorna a imagem inteira convertida em JSON válido para o Build Logic
+    const pixelAtual = pixels[indiceAtual];
+    await store.set("indicePixel", String(indiceAtual + 1));
+
     return Response.json({
-      w: meta.largura,
-      h: meta.altura,
-      value: comandoAtual
+      value: pixelAtual,
+      indice: indiceAtual,
+      total: pixels.length,
+      fim: (indiceAtual + 1) >= pixels.length
     });
   }
 
