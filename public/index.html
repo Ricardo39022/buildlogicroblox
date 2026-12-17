@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Build Logic - Envio Pixel a Pixel (7 bits)</title>
+  <title>Build Logic - Envio Pixel a Pixel (6 bits + Sinal Fim de Linha)</title>
   <style>
     body { font-family: sans-serif; max-width: 760px; margin: 24px auto; padding: 0 16px; }
     .card { border: 1px solid #ccc; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
@@ -19,7 +19,7 @@
 </head>
 <body>
 
-  <h2>Build Logic — Transmissão Pixel a Pixel (RGB 2-bit + Fim de Linha)</h2>
+  <h2>Build Logic — Transmissão Pixel a Pixel (6 bits + Pulso Fim de Linha)</h2>
 
   <div class="card">
     <h3>1. Converter Imagem (Máx. 124x175)</h3>
@@ -35,7 +35,7 @@
     <canvas id="canvas"></canvas>
 
     <div style="margin-top: 14px;">
-      <button class="btn-send" onclick="enviarParaServidor()">2. Carregar Imagem no Servidor</button>
+      <button class="btn-send" onclick="enviarParaServidor()">2. Carregar Fila no Servidor</button>
       <span id="statusEnvio" style="margin-left: 10px; font-weight: bold;"></span>
     </div>
   </div>
@@ -45,13 +45,13 @@
     <p id="statusServidor">Carregando status...</p>
     <progress id="barraProgresso" value="0" max="100"></progress>
     <div style="margin-top: 12px;">
-      <button class="btn-reset" onclick="resetarFila()">Reiniciar do Pixel 0</button>
+      <button class="btn-reset" onclick="resetarFila()">Reiniciar do Início</button>
     </div>
   </div>
 
   <script>
     let imagemOriginal = null;
-    let listaPixels7Bit = [];
+    let filaEnvio = [];
     let larguraFinal = 0;
     let alturaFinal = 0;
 
@@ -91,45 +91,47 @@
       const imgData = ctx.getImageData(0, 0, w, h);
       const data = imgData.data;
 
-      listaPixels7Bit = [];
+      filaEnvio = [];
 
       for (let y = 0; y < h; y++) {
+        // 1. Adiciona os pixels da linha com 6 bits (RRGGBB)
         for (let x = 0; x < w; x++) {
           const i = (y * w + x) * 4;
 
           const r2 = data[i] >> 6;
           const g2 = data[i + 1] >> 6;
           const b2 = data[i + 2] >> 6;
-          const fimDeLinha = (x === w - 1) ? 1 : 0;
 
           data[i] = r2 * 85;
           data[i + 1] = g2 * 85;
           data[i + 2] = b2 * 85;
           data[i + 3] = 255;
 
-          const bin7 = r2.toString(2).padStart(2, '0') +
+          const bin6 = r2.toString(2).padStart(2, '0') +
                        g2.toString(2).padStart(2, '0') +
-                       b2.toString(2).padStart(2, '0') +
-                       fimDeLinha.toString();
+                       b2.toString(2).padStart(2, '0');
 
-          listaPixels7Bit.push(bin7);
+          filaEnvio.push(bin6);
         }
+
+        // 2. Ao terminar a linha, adiciona um envio separado com o 7º bit ligado
+        filaEnvio.push("0000001");
       }
 
       ctx.putImageData(imgData, 0, 0);
       document.getElementById('infoConversao').textContent =
-        `Convertido para ${w}x${h} (${listaPixels7Bit.length} pixels prontos | Ex. primeiro pixel: ${listaPixels7Bit[0]})`;
+        `Convertido para ${w}x${h} (${w * h} pixels + ${h} sinais de fim de linha = ${filaEnvio.length} envios no total)`;
       document.getElementById('statusEnvio').textContent = "";
     }
 
     async function enviarParaServidor() {
-      if (listaPixels7Bit.length === 0) {
+      if (filaEnvio.length === 0) {
         alert("Selecione e converta uma imagem primeiro!");
         return;
       }
 
       const statusEl = document.getElementById('statusEnvio');
-      statusEl.textContent = "Enviando fila de pixels...";
+      statusEl.textContent = "Enviando fila...";
 
       const resp = await fetch('/api/dados', {
         method: 'POST',
@@ -138,12 +140,12 @@
           origem: 'web',
           largura: larguraFinal,
           altura: alturaFinal,
-          pixels: listaPixels7Bit
+          pixels: filaEnvio
         })
       });
 
       const json = await resp.json();
-      statusEl.textContent = json.sucesso ? `Pronto! ${json.total} pixels na fila.` : "Erro ao enviar.";
+      statusEl.textContent = json.sucesso ? `Pronto! ${json.total} pacotes na fila.` : "Erro ao enviar.";
       atualizarStatus();
     }
 
@@ -163,7 +165,7 @@
       const indice = dados.indice || 0;
 
       document.getElementById('statusServidor').textContent =
-        `Imagem: ${dados.largura || 0}x${dados.altura || 0} | Enviados ao jogo: ${indice} de ${total} pixels`;
+        `Imagem: ${dados.largura || 0}x${dados.altura || 0} | Enviados ao jogo: ${indice} de ${total} pacotes`;
 
       const barra = document.getElementById('barraProgresso');
       barra.max = total > 0 ? total : 100;
