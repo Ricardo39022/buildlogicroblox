@@ -3,7 +3,6 @@ import { getStore } from "@netlify/blobs";
 export default async (req) => {
   const store = getStore("build-logic-state");
 
-  // 1. Requisição POST
   if (req.method === "POST") {
     const textoBruto = await req.text();
     let body = {};
@@ -13,16 +12,18 @@ export default async (req) => {
       body = { raw: textoBruto };
     }
 
-    // A) Se vier do painel web (salvando nova imagem ou resetando)
+    // A) Ações vindas do painel web
     if (body.origem === "web") {
       if (body.acao === "reset") {
         await store.set("indicePixel", "0");
+        await store.set("ultimoPing", "0");
         return Response.json({ sucesso: true, indice: 0 });
       }
 
       const listaPixels = Array.isArray(body.pixels) ? body.pixels : [];
       await store.set("pixelsImagem", JSON.stringify(listaPixels));
       await store.set("indicePixel", "0");
+      await store.set("ultimoPing", "0");
       await store.set("metaImagem", JSON.stringify({
         largura: body.largura || 0,
         altura: body.altura || 0,
@@ -31,29 +32,37 @@ export default async (req) => {
       return Response.json({ sucesso: true, total: listaPixels.length });
     }
 
-    // B) Se vier do HTTP Transmitter no Build Logic:
-    // Lê o pixel atual, devolve para o jogo e avança para o próximo pixel
+    // B) Requisição vinda do Build Logic
     const pixelsRaw = await store.get("pixelsImagem");
     const pixels = pixelsRaw ? JSON.parse(pixelsRaw) : [];
     const indiceAtual = parseInt((await store.get("indicePixel")) || "0", 10);
 
-    if (pixels.length === 0) {
-      return Response.json({ value: "0000000", fim: true });
+    if (pixels.length === 0 || indiceAtual >= pixels.length) {
+      return Response.json({ value: "0000000", indice: indiceAtual, total: pixels.length, fim: true });
     }
 
-    // Se já acabou a imagem, devolve 0000000 com flag fim: true
-    if (indiceAtual >= pixels.length) {
+    // Trava anti-duplicação: ignora se o jogo mandou valor "0" (borda de descida)
+    // ou se duas requisições chegaram em menos de 150ms
+    const valorRecebido = String(body.value ?? "");
+    const agora = Date.now();
+    const ultimoPing = parseInt((await store.get("ultimoPing")) || "0", 10);
+
+    if (valorRecebido === "0" || (agora - ultimoPing) < 150) {
+      // Repete o pixel atual sem avançar o contador
+      const idxSeguro = Math.max(0, indiceAtual - 1);
       return Response.json({
-        value: "0000000",
-        indice: indiceAtual,
+        value: pixels[idxSeguro],
+        indice: idxSeguro,
         total: pixels.length,
-        fim: true
+        repetido: true
       });
     }
 
+    // Avança 1 único pixel
     const pixelAtual = pixels[indiceAtual];
     const proximoIndice = indiceAtual + 1;
     await store.set("indicePixel", String(proximoIndice));
+    await store.set("ultimoPing", String(agora));
 
     return Response.json({
       value: pixelAtual,
@@ -63,7 +72,7 @@ export default async (req) => {
     });
   }
 
-  // 2. Requisição GET (Status para o painel HTML ou consulta sem avançar pixel)
+  // GET apenas consulta o estado atual SEM avançar o pixel
   if (req.method === "GET") {
     const url = new URL(req.url);
     const pixelsRaw = await store.get("pixelsImagem");
@@ -81,19 +90,11 @@ export default async (req) => {
       });
     }
 
-    // Se usar GET no jogo em vez de POST, também entrega o pixel atual e avança
-    if (pixels.length === 0 || indiceAtual >= pixels.length) {
-      return Response.json({ value: "0000000", fim: true });
-    }
-
-    const pixelAtual = pixels[indiceAtual];
-    await store.set("indicePixel", String(indiceAtual + 1));
-
+    const idxLeitura = Math.max(0, indiceAtual - 1);
     return Response.json({
-      value: pixelAtual,
-      indice: indiceAtual,
-      total: pixels.length,
-      fim: (indiceAtual + 1) >= pixels.length
+      value: pixels[idxLeitura] || "0000000",
+      indice: idxLeitura,
+      total: pixels.length
     });
   }
 
