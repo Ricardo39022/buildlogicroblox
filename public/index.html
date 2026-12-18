@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Build Logic - 7 Bits (RRGGBB + Finish)</title>
+  <title>Build Logic - 3 Níveis por Cor (00-10) + Finish</title>
   <style>
     body { font-family: sans-serif; max-width: 760px; margin: 24px auto; padding: 0 16px; }
     .card { border: 1px solid #ccc; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
@@ -19,7 +19,7 @@
 </head>
 <body>
 
-  <h2>Build Logic — Pixel a Pixel (RRGGBB + Bit Finish)</h2>
+  <h2>Build Logic — Pixel a Pixel (3 Níveis: 00–10 + Bit Finish)</h2>
 
   <div class="card">
     <h3>1. Converter Imagem (Máx. 124x175)</h3>
@@ -54,6 +54,11 @@
     let filaPixels = [];
     let larguraFinal = 0;
     let alturaFinal = 0;
+
+    // Converte 0..255 para 3 níveis: 0 (00), 1 (01) ou 2 (10)
+    function quantizar3Niveis(valor) {
+      return Math.min(2, Math.floor((valor * 3) / 256));
+    }
 
     document.getElementById('upload').addEventListener('change', (e) => {
       const file = e.target.files[0];
@@ -92,6 +97,7 @@
       const data = imgData.data;
 
       filaPixels = [];
+      const escalaPreview = [0, 128, 255];
 
       // De cima para baixo (y: 0 -> h - 1)
       for (let y = 0; y < h; y++) {
@@ -99,21 +105,23 @@
         for (let x = w - 1; x >= 0; x--) {
           const i = (y * w + x) * 4;
 
-          const r2 = data[i] >> 6;
-          const g2 = data[i + 1] >> 6;
-          const b2 = data[i + 2] >> 6;
+          // 3 níveis por canal: 0 (00), 1 (01), 2 (10)
+          const r3 = quantizar3Niveis(data[i]);
+          const g3 = quantizar3Niveis(data[i + 1]);
+          const b3 = quantizar3Niveis(data[i + 2]);
 
           // Bit 7 (Finish): 1 apenas no último pixel da linha (x === 0), 0 nos demais
           const finish = (x === 0) ? 1 : 0;
 
-          data[i] = r2 * 85;
-          data[i + 1] = g2 * 85;
-          data[i + 2] = b2 * 85;
+          // Atualiza prévia visual com 3 intensidades (0, 128, 255)
+          data[i] = escalaPreview[r3];
+          data[i + 1] = escalaPreview[g3];
+          data[i + 2] = escalaPreview[b3];
           data[i + 3] = 255;
 
-          const pacote7Bits = r2.toString(2).padStart(2, '0') +
-                              g2.toString(2).padStart(2, '0') +
-                              b2.toString(2).padStart(2, '0') +
+          const pacote7Bits = r3.toString(2).padStart(2, '0') +
+                              g3.toString(2).padStart(2, '0') +
+                              b3.toString(2).padStart(2, '0') +
                               finish.toString();
 
           filaPixels.push(pacote7Bits);
@@ -122,7 +130,7 @@
 
       ctx.putImageData(imgData, 0, 0);
       document.getElementById('infoConversao').textContent =
-        `Convertido para ${w}x${h} (${filaPixels.length} pixels | Formato: RRGGBBF | Ex. 1º: ${filaPixels[0]} | Fim da 1ª linha: ${filaPixels[w - 1]})`;
+        `Convertido para ${w}x${h} (3 níveis/canal: 00, 01, 10 | ${filaPixels.length} pixels | Ex. 1º: ${filaPixels[0]})`;
       document.getElementById('statusEnvio').textContent = "";
     }
 
