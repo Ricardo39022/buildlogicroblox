@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Build Logic - Envio Pixel a Pixel (6 bits + Sinal Fim de Linha)</title>
+  <title>Build Logic - Direita p/ Esquerda, Cima p/ Baixo</title>
   <style>
     body { font-family: sans-serif; max-width: 760px; margin: 24px auto; padding: 0 16px; }
     .card { border: 1px solid #ccc; border-radius: 8px; padding: 16px; margin-bottom: 16px; }
@@ -19,7 +19,7 @@
 </head>
 <body>
 
-  <h2>Build Logic — Transmissão Pixel a Pixel (6 bits + Pulso Fim de Linha)</h2>
+  <h2>Build Logic — Pixel a Pixel (Direita → Esquerda | Cima → Baixo)</h2>
 
   <div class="card">
     <h3>1. Converter Imagem (Máx. 124x175)</h3>
@@ -93,9 +93,10 @@
 
       filaEnvio = [];
 
+      // De cima para baixo (y: 0 -> h - 1)
       for (let y = 0; y < h; y++) {
-        // 1. Adiciona os pixels da linha com 6 bits (RRGGBB)
-        for (let x = 0; x < w; x++) {
+        // Da direita para a esquerda (x: w - 1 -> 0)
+        for (let x = w - 1; x >= 0; x--) {
           const i = (y * w + x) * 4;
 
           const r2 = data[i] >> 6;
@@ -114,13 +115,13 @@
           filaEnvio.push(bin6);
         }
 
-        // 2. Ao terminar a linha, adiciona um envio separado com o 7º bit ligado
+        // Pacote separado com o 7º bit ligado ao terminar a linha
         filaEnvio.push("0000001");
       }
 
       ctx.putImageData(imgData, 0, 0);
       document.getElementById('infoConversao').textContent =
-        `Convertido para ${w}x${h} (${w * h} pixels + ${h} sinais de fim de linha = ${filaEnvio.length} envios no total)`;
+        `Convertido para ${w}x${h} — Ordem: Direita→Esquerda, Cima→Baixo (${filaEnvio.length} pacotes)`;
       document.getElementById('statusEnvio').textContent = "";
     }
 
